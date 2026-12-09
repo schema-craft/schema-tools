@@ -96,6 +96,11 @@ pub struct BumpOpenapiOpts {
     #[cfg(feature = "semver")]
     kind: bump_openapi::BumpKind,
 
+    /// Do not fetch remote (http/https) references during semantic comparison;
+    /// they are compared as written
+    #[clap(long)]
+    offline: bool,
+
     #[clap(flatten)]
     output: crate::commands::Output,
 
@@ -240,6 +245,15 @@ impl GetSchemaCommand for Opts {
 }
 
 impl Opts {
+    /// Whether remote references of the processed schema must not be fetched.
+    pub fn is_offline(&self) -> bool {
+        match &self.command {
+            #[cfg(feature = "semver")]
+            Command::BumpOpenapi(o) => o.offline,
+            _ => false,
+        }
+    }
+
     pub fn run(&self, schema: &mut Schema, storage: &SchemaStorage) -> Result<(), Error> {
         match &self.command {
             Command::MergeAllOf(opts) => {
@@ -260,10 +274,40 @@ impl Opts {
             }
             #[cfg(feature = "semver")]
             Command::BumpOpenapi(opts) => {
-                let original = Schema::load_url(path_to_url(opts.original.clone())?)?;
+                let mut original = Schema::load_url(path_to_url(opts.original.clone())?)?;
+
+                // external references are resolved for the semantic comparison; the processed
+                // schema stays untouched, only its dereferenced copy is compared
+                let compared = if matches!(opts.kind, bump_openapi::BumpKind::Semantic) {
+                    let client = Client::new();
+                    let (original_storage, skip) = if opts.offline {
+                        (
+                            SchemaStorage::new_local(&original, &client),
+                            vec!["http://".to_string(), "https://".to_string()],
+                        )
+                    } else {
+                        (SchemaStorage::new(&original, &client), vec![])
+                    };
+
+                    // local references are followed by the comparison itself
+                    dereference::Dereferencer::options()
+                        .with_skip_root_internal_references(true)
+                        .with_skip_references(skip.clone())
+                        .process(&mut original, &original_storage);
+
+                    let mut current = schema.clone();
+                    dereference::Dereferencer::options()
+                        .with_skip_root_internal_references(true)
+                        .with_skip_references(skip)
+                        .process(&mut current, storage);
+                    Some(current)
+                } else {
+                    None
+                };
 
                 ::schematools::process::bump_openapi::Bumper::options(original)
                     .with_kind(opts.kind.into())
+                    .with_compared(compared)
                     .process(schema)
                     .map_err(Error::Schematools)
             }
@@ -299,7 +343,11 @@ impl Opts {
 
 pub fn execute(opts: Opts, client: &Client) -> Result<(), Error> {
     let mut schema = opts.get_schema(client)?;
-    let storage = &SchemaStorage::new(&schema, client);
+    let storage = &if opts.is_offline() {
+        SchemaStorage::new_local(&schema, client)
+    } else {
+        SchemaStorage::new(&schema, client)
+    };
 
     // todo: ...
     match &opts.command {

@@ -314,6 +314,8 @@ Operation ID generation from path/method:
 
 ### 7.5 Bump OpenAPI
 
+User-facing rules: [VERSION_BUMPING.md](VERSION_BUMPING.md).
+
 `bump_openapi::Bumper` compares `info.x-version-*` semver fields between the original spec and the current spec and bumps the root `info.version` accordingly:
 
 ```@crates/schematools/src/process/bump_openapi.rs:35-108```
@@ -321,6 +323,16 @@ Operation ID generation from path/method:
 - If any merged service had a major bump → root major bump.
 - Else if any minor bump → root minor bump.
 - Else if any patch bump → root patch bump.
+
+`BumpKind::Semantic` (`bump_openapi/semantic.rs`) diffs the structure of both OpenAPI 3.x specs instead:
+
+- Endpoints are matched by normalized path (`/users/{id}` ≡ `/users/{userId}`) and method; parameters by `(in, name)` (path parameters by position, headers case-insensitively), with operation parameters overriding path item ones.
+- Schemas are compared recursively with a direction: requests may only get looser, responses only stricter (`Direction::loosen` / `Direction::tighten`). `allOf` members are flattened into one `View`; `readOnly` / `writeOnly` properties are hidden in requests / responses.
+- Local `$ref`s are resolved lazily; compared pointer pairs are memoized, which also stops recursive schemas.
+- `oneOf` / `anyOf` variants are matched by identity, never by position: `$ref` or identical content, then an unambiguous title, discriminator value or type. Unmatched variants count as added / removed.
+- The CLI dereferences external references of both specs (`skip_root_internal_references`) and passes the copy via `with_compared`.
+- Every remaining structural difference (`generic_diff`) becomes a PATCH change, unless its pointer is covered by a semantic change. `info.version` and `info.x-version-changelog` are excluded.
+- The highest level bumps the original version (minor instead of major before `1.0.0`); a sufficiently high current version is kept; the changelog is written to `info.x-version-changelog`.
 
 ### 7.6 Patch
 
