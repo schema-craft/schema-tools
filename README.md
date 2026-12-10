@@ -191,7 +191,24 @@ To bump merged openapi version you may use this command:
 schematools process bump-openapi <file> --original <previous-version-file>
 ```
 
-It should correctly change version of openapi according to all sub-openapi semversions.
+It should correctly change version of openapi according to all sub-openapi semversions (see [docs/VERSION_BUMPING.md](docs/VERSION_BUMPING.md#kind-x-version)).
+
+### Semantic version bump
+
+`bump-openapi` can also compare the structure of two OpenAPI 3.x specifications and bump `info.version` according to semantic versioning rules:
+
+```
+schematools process bump-openapi <file> --original <previous-version-file> --kind semantic [--offline]
+```
+
+- breaking changes (removed endpoints, parameters or properties, new required request fields, new enum values in responses, ...) bump the major version (the minor one before `1.0.0`),
+- backward compatible additions (new endpoints, optional parameters and properties, new status codes, ...) bump the minor version,
+- any other difference (descriptions, examples, `operationId`, ...) bumps the patch version,
+- identical specifications are left untouched.
+
+Detected changes are written to `info.x-version-changelog`.
+
+See [docs/VERSION_BUMPING.md](docs/VERSION_BUMPING.md) for the full description of both bump kinds: all rules, request vs response direction, `$ref` handling, `--offline` and how the new version is computed.
 
 ## Codegen openapi
 

@@ -139,8 +139,21 @@ pub fn execute(opts: Opts, client: &Client) -> Result<(), Error> {
     // create resolver
     let timing_resolve = Instant::now();
 
-    let mut storage =
-        SchemaStorage::new_multi(&schemas.iter().map(|(s, _)| s).collect::<Vec<_>>(), client);
+    // a schema with an offline step (e.g. `process bump-openapi --offline`) gets only its
+    // local references resolved, for all of its steps
+    let mut storage = SchemaStorage::new_multi_local(
+        &schemas
+            .iter()
+            .map(|(s, commands)| {
+                let offline = commands.iter().any(|c| match c {
+                    ChainCommandOption::Process(p) => p.is_offline(),
+                    _ => false,
+                });
+                (s, offline)
+            })
+            .collect::<Vec<_>>(),
+        client,
+    );
 
     log::info!(
         "\x1b[1;4mresolving schema dependencies took: {:.2?}\x1b[0m",

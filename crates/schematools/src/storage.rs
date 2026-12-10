@@ -14,22 +14,39 @@ impl SchemaStorage {
         Self {
             // saves also schema to storage
             // replaces all refs to absolutes
-            schemas: extract_schemas(&[schema], client),
+            schemas: extract_schemas(&[(schema, false)], client),
+        }
+    }
+
+    /// Like [`SchemaStorage::new`], but resolves only local (`file://`) external references;
+    /// remote ones are left unresolved, so no network access is needed.
+    pub fn new_local(schema: &Schema, client: &Client) -> Self {
+        Self {
+            schemas: extract_schemas(&[(schema, true)], client),
         }
     }
 
     pub fn new_multi(schemas: &[&Schema], client: &Client) -> Self {
+        let schemas: Vec<(&Schema, bool)> = schemas.iter().map(|s| (*s, false)).collect();
+        Self {
+            schemas: extract_schemas(&schemas, client),
+        }
+    }
+
+    /// Like [`SchemaStorage::new_multi`], with a flag per schema: `true` resolves only local
+    /// (`file://`) external references of that schema (see [`SchemaStorage::new_local`]).
+    pub fn new_multi_local(schemas: &[(&Schema, bool)], client: &Client) -> Self {
         Self {
             schemas: extract_schemas(schemas, client),
         }
     }
 }
 
-fn extract_schemas(schemas: &[&Schema], client: &Client) -> HashMap<Url, Schema> {
+fn extract_schemas(schemas: &[(&Schema, bool)], client: &Client) -> HashMap<Url, Schema> {
     let mut resolved: HashMap<Url, Schema> = HashMap::new();
 
     // load everything we need
-    for original in schemas {
+    for &(original, local_only) in schemas {
         let url = original.get_url();
 
         // skip already resolved schemas
@@ -48,6 +65,7 @@ fn extract_schemas(schemas: &[&Schema], client: &Client) -> HashMap<Url, Schema>
             original.get_url(),
             original.get_body(),
             client,
+            local_only,
         );
     }
 
@@ -67,29 +85,37 @@ fn resolve_externals(
     base: &Url,
     schema: &Value,
     client: &Client,
+    local_only: bool,
 ) {
     match schema {
         Value::Object(ref map) => {
             if let Some(Value::String(reference)) = map.get("$ref") {
                 if let Some(file) = ref_to_file_url(base, reference) {
-                    try_resolve_external(resolved, file, client);
+                    if !local_only || file.scheme() == "file" {
+                        try_resolve_external(resolved, file, client, local_only);
+                    }
                 }
             } else {
                 for (_, value) in map.into_iter() {
-                    resolve_externals(resolved, base, value, client);
+                    resolve_externals(resolved, base, value, client, local_only);
                 }
             }
         }
         Value::Array(a) => {
             for x in a.iter() {
-                resolve_externals(resolved, base, x, client);
+                resolve_externals(resolved, base, x, client, local_only);
             }
         }
         _ => {}
     };
 }
 
-fn try_resolve_external(resolved: &mut HashMap<Url, Schema>, file: Url, client: &Client) {
+fn try_resolve_external(
+    resolved: &mut HashMap<Url, Schema>,
+    file: Url,
+    client: &Client,
+    local_only: bool,
+) {
     if resolved.contains_key(&file) {
         return;
     }
@@ -97,7 +123,13 @@ fn try_resolve_external(resolved: &mut HashMap<Url, Schema>, file: Url, client: 
     let schema = Schema::load_url_with_client(file.clone(), client).unwrap();
     resolved.insert(file, schema.clone());
 
-    resolve_externals(resolved, schema.get_url(), schema.get_body(), client);
+    resolve_externals(
+        resolved,
+        schema.get_url(),
+        schema.get_body(),
+        client,
+        local_only,
+    );
 }
 
 fn absolutize_refs(current: &Url, root: &mut Value) {
